@@ -7,7 +7,7 @@
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
-    background:#F7F6F2;color:#1E242B;padding:16px;max-width:960px;margin:0 auto}
+    background:#F7F6F2;color:#1E242B;padding:16px;max-width:900px;margin:0 auto}
   h1{font-size:18px;margin-bottom:10px}
   textarea{width:100%;height:70px;font-family:ui-monospace,Menlo,Consolas,monospace;
     font-size:15px;padding:10px;border:1px solid #C9CFD6;border-radius:8px;background:#fff}
@@ -28,88 +28,69 @@
 </head>
 <body>
 <h1>Pick Route</h1>
-<textarea id="locs" spellcheck="false"
-  placeholder="e.g. C07B, F32A, L09C, Q41D">A01A, C07B, F32A, L09C, Q41D, T15B, W30C, Z08F</textarea>
+<textarea id="locs" spellcheck="false" placeholder="e.g. C7, F32, L9, Q41">C7, C31, D12, E44, F3, G25, H38, J15, L9, N22, Q41</textarea>
 <button id="go">Plan route</button>
 <p id="err"></p>
 
 <div id="out">
   <div id="list"></div>
-  <svg id="map" viewBox="0 0 860 700"></svg>
+  <svg id="map" viewBox="0 0 820 660"></svg>
 </div>
 
 <script>
 // ----- warehouse layout -----
-var AISLES = 'ABCDEFGHIJKLMNOPQRSTWXZ'.split('');
-var AISLE_MAX = {
-  A:51, B:50, C:50, D:50, E:50, F:50, G:50, H:50, I:50,
-  J:50, K:50, L:50, M:50, N:50, O:50, P:50, Q:50, R:50,
-  S:52, T:47, W:46, X:12, Z:16
-};
-var AISLE_LEVELS = {
-  A:'ABCDE', B:'ABCD', C:'ABC', D:'ABC', E:'ABC', F:'AB',
-  G:'ABC',   H:'ABC', I:'ABC', J:'ABC', K:'ABC', L:'ABC',
-  M:'ABC',   N:'ABCD',O:'ABCD',P:'ABCDE',Q:'ABCDEF',R:'ABCD',
-  S:'ABCDEF',T:'ABCD',W:'ABCDE',X:'ABCDE',Z:'ABCDEF'
-};
-
+var AISLES = "BCDEFGHIJKLMNOPQRS".split("");
+var BAYS = 50;
+var GAP_ROWS = {10:1,11:1,23:1,24:1,35:1,36:1};
+var GAPPED = {C:1,D:1,G:1,H:1,L:1,M:1};
 var AX = {}; AISLES.forEach(function(a,i){ AX[a]=i; });
-var NA = AISLES.length;
-var NY = 55; // 0=top walkway, 1-52=bays, 53=bottom walkway, 54=spare
+var NA = AISLES.length, NY = BAYS + 2;
 
-function canCross(x, y){
-  if (y === 0 || y >= NY-2) return true;
-  // can cross between aisle x and x+1 once both racks have ended
-  return y > AISLE_MAX[AISLES[x]] && y > AISLE_MAX[AISLES[x+1]];
+function canCross(x,y){
+  if (y===0 || y===NY-1) return true;
+  if (!GAP_ROWS[y]) return false;
+  return GAPPED[AISLES[x]] && GAPPED[AISLES[x+1]];
 }
-
-function bfs(sx, sy){
+function bfs(sx,sy){
   var dist=[], par=[], i;
-  for(i=0; i<NA*NY; i++){ dist[i]=-1; par[i]=-1; }
-  function idx(x,y){ return x*NY+y; }
+  for(i=0;i<NA*NY;i++){dist[i]=-1;par[i]=-1;}
+  function idx(x,y){return x*NY+y;}
   var q=[[sx,sy]]; dist[idx(sx,sy)]=0;
-  for(var h=0; h<q.length; h++){
+  for(var h=0;h<q.length;h++){
     var x=q[h][0], y=q[h][1], c=idx(x,y);
     function tryMove(nx,ny){
       var n=idx(nx,ny);
-      if(dist[n]===-1){ dist[n]=dist[c]+1; par[n]=c; q.push([nx,ny]); }
+      if(dist[n]===-1){dist[n]=dist[c]+1;par[n]=c;q.push([nx,ny]);}
     }
-    if(y>0) tryMove(x, y-1);
-    if(y<NY-1) tryMove(x, y+1);
-    if(x<NA-1 && canCross(x,y)) tryMove(x+1, y);
-    if(x>0 && canCross(x-1,y)) tryMove(x-1, y);
+    if(y>0) tryMove(x,y-1);
+    if(y<NY-1) tryMove(x,y+1);
+    if(x<NA-1 && canCross(x,y)) tryMove(x+1,y);
+    if(x>0 && canCross(x-1,y)) tryMove(x-1,y);
   }
   return {dist:dist, par:par, idx:idx};
 }
-
-function pathTo(b, tx, ty){
+function pathTo(b,tx,ty){
   var out=[], n=b.idx(tx,ty);
   while(n!==-1){ out.push([Math.floor(n/NY), n%NY]); n=b.par[n]; }
   return out.reverse();
 }
-
 function parse(text){
   var picks=[], bad=[];
   text.toUpperCase().split(/[\s,;]+/).forEach(function(t){
     if(!t) return;
-    var m=t.match(/^([A-Z])\s*0*([0-9]{1,2})([A-F]?)$/);
-    if(!m || AX[m[1]]===undefined){ bad.push(t); return; }
-    var bay=parseInt(m[2],10);
-    var maxBay=AISLE_MAX[m[1]];
-    if(!maxBay || bay<1 || bay>maxBay){ bad.push(t); return; }
-    if(m[3] && AISLE_LEVELS[m[1]].indexOf(m[3])===-1){ bad.push(t); return; }
-    var code=m[1]+('0'+m[2]).slice(-2)+m[3];
-    picks.push({code:code, x:AX[m[1]], y:bay, level:m[3]});
+    var m=t.match(/^([B-S])\s*0*([0-9]{1,2})$/);
+    var bay=m?parseInt(m[2],10):0;
+    if(m && bay>=1 && bay<=50) picks.push({code:m[1]+bay, x:AX[m[1]], y:bay});
+    else bad.push(t);
   });
   return {picks:picks, bad:bad};
 }
-
 function planRoute(picks){
   var remaining=picks.slice(), route=[], segments=[];
-  var cur={x:0, y:0};
+  var cur={x:0,y:0}; // start: top of aisle B
   while(remaining.length){
     var b=bfs(cur.x,cur.y), bi=0;
-    for(var i=1; i<remaining.length; i++)
+    for(var i=1;i<remaining.length;i++)
       if(b.dist[b.idx(remaining[i].x,remaining[i].y)] < b.dist[b.idx(remaining[bi].x,remaining[bi].y)]) bi=i;
     var next=remaining.splice(bi,1)[0];
     segments.push(pathTo(b,next.x,next.y));
@@ -120,62 +101,54 @@ function planRoute(picks){
 }
 
 // ----- drawing -----
-var Mg={l:36,t:28,r:12,b:20}, W=860, Hh=700;
+var Mg={l:34,t:28,r:14,b:20}, W=820, Hh=660;
 var colW=(W-Mg.l-Mg.r)/NA, rowH=(Hh-Mg.t-Mg.b)/NY;
-function px(x){ return Mg.l+colW*x+colW/2; }
-function py(y){ return Mg.t+rowH*y+rowH/2; }
+function px(x){return Mg.l+colW*x+colW/2;}
+function py(y){return Mg.t+rowH*y+rowH/2;}
 function el(tag,at,txt){
   var e=document.createElementNS("http://www.w3.org/2000/svg",tag);
   for(var k in at) e.setAttribute(k,at[k]);
   if(txt!==undefined) e.textContent=txt;
   return e;
 }
-
 function draw(res){
   var svg=document.getElementById("map");
   svg.innerHTML="";
-
-  // racking — each aisle drawn to its own max bay
+  // racking
   AISLES.forEach(function(a,x){
-    var cx=px(x), bw=Math.min(12,colW*0.36);
-    var maxBay=AISLE_MAX[a];
-    svg.appendChild(el("rect",{
-      x:cx-bw/2, y:py(1)-rowH/2,
-      width:bw, height:py(maxBay)-py(1)+rowH,
-      rx:3, fill:"#9AA1A9"
-    }));
-    svg.appendChild(el("text",{x:cx, y:Mg.t-10, "text-anchor":"middle",
-      "font-size":"11","font-weight":"700","font-family":"monospace",fill:"#6B7480"},a));
+    var cx=px(x), bw=Math.min(14,colW*0.4);
+    function bar(y1,y2){
+      svg.appendChild(el("rect",{x:cx-bw/2,y:py(y1)-rowH/2,width:bw,
+        height:py(y2)-py(y1)+rowH,rx:3,fill:"#9AA1A9"}));
+    }
+    if(GAPPED[a]){ bar(1,9); bar(12,22); bar(25,34); bar(37,50); }
+    else bar(1,50);
+    svg.appendChild(el("text",{x:cx,y:Mg.t-10,"text-anchor":"middle",
+      "font-size":"13","font-weight":"700","font-family":"monospace",fill:"#6B7480"},a));
   });
-
-  // bay number labels on left
-  [1,10,20,30,40,50,52].forEach(function(b){
-    if(b<=52)
-      svg.appendChild(el("text",{x:Mg.l-5,y:py(b)+4,"text-anchor":"end",
-        "font-size":"9","font-family":"monospace",fill:"#6B7480"},""+b));
+  [1,10,23,35,50].forEach(function(b){
+    svg.appendChild(el("text",{x:Mg.l-8,y:py(b)+4,"text-anchor":"end",
+      "font-size":"10","font-family":"monospace",fill:"#6B7480"},""+b));
   });
-
-  // route line (white halo + green)
+  // route line
   var d="";
   res.segments.forEach(function(seg){
     seg.forEach(function(p,i){ d+=(i===0?" M":" L")+px(p[0])+","+py(p[1]); });
   });
-  svg.appendChild(el("path",{d:d,fill:"none",stroke:"#FFFFFF","stroke-width":7,
+  svg.appendChild(el("path",{d:d,fill:"none",stroke:"#FFFFFF","stroke-width":8,
     "stroke-linecap":"round","stroke-linejoin":"round"}));
-  svg.appendChild(el("path",{d:d,fill:"none",stroke:"#0BC75A","stroke-width":3,
+  svg.appendChild(el("path",{d:d,fill:"none",stroke:"#0BC75A","stroke-width":3.5,
     "stroke-linecap":"round","stroke-linejoin":"round"}));
-
   // start marker
-  svg.appendChild(el("rect",{x:px(0)-10,y:py(0)-9,width:20,height:18,rx:4,fill:"#39434F"}));
-  svg.appendChild(el("text",{x:px(0),y:py(0)+4,"text-anchor":"middle","font-size":"8",
+  svg.appendChild(el("rect",{x:px(0)-10,y:py(0)-10,width:20,height:20,rx:4,fill:"#39434F"}));
+  svg.appendChild(el("text",{x:px(0),y:py(0)+4,"text-anchor":"middle","font-size":"9",
     "font-weight":"700",fill:"#fff"},"IN"));
-
   // numbered stops
   res.route.forEach(function(p,i){
-    svg.appendChild(el("circle",{cx:px(p.x),cy:py(p.y),r:9,fill:"#7B2FBE",
+    svg.appendChild(el("circle",{cx:px(p.x),cy:py(p.y),r:10,fill:"#7B2FBE",
       stroke:"#fff","stroke-width":2}));
     svg.appendChild(el("text",{x:px(p.x),y:py(p.y)+4,"text-anchor":"middle",
-      "font-size":"9","font-weight":"700",fill:"#fff"},""+(i+1)));
+      "font-size":"10","font-weight":"700",fill:"#fff"},""+(i+1)));
   });
 }
 
@@ -190,8 +163,9 @@ document.getElementById("go").onclick=function(){
   var res=planRoute(parsed.picks);
   var list=document.getElementById("list");
   list.innerHTML="";
-  var sorted=res.route.map(function(p,i){ return {code:p.code,x:p.x,y:p.y,seq:i+1}; })
-    .sort(function(a,b){ return a.x-b.x||a.y-b.y; });
+  // badges in alphabetical order (aisle, then bay), numbered by pick sequence
+  var sorted=res.route.map(function(p,i){ return {code:p.code, x:p.x, y:p.y, seq:i+1}; })
+    .sort(function(a,b){ return a.x-b.x || a.y-b.y; });
   sorted.forEach(function(p){
     var s=document.createElement("span");
     s.innerHTML="<b>"+p.seq+"</b>"+p.code;
